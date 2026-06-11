@@ -274,10 +274,29 @@ def process_activity_metric(message):
         if state and "current_activity" in state:
             activity = state["current_activity"]
             
-            # استخراج نام و واحد برای پیام موفقیت
+            # استخراج نام و واحد برای پیام‌ها
             act_info = ACTIVITY_TRANSLATIONS.get(activity, {"fa": activity, "unit": ""})
             act_name = act_info["fa"]
             act_unit = act_info["unit"]
+            
+            # 🌟 اعتبارسنجی ۱: جلوگیری از اعداد صفر یا منفی
+            if quantity <= 0:
+                msg = bot.send_message(
+                    message.chat.id, 
+                    "مقدار وارد شده باید بیشتر از صفر باشد. لطفاً یک عدد معتبر بفرست:"
+                )
+                bot.register_next_step_handler(msg, process_activity_metric)
+                return
+            
+            # 🌟 اعتبارسنجی ۲: جلوگیری از اعداد فضایی (چک کردن سقف مجاز از فایل config)
+            max_allowed = config.ACTIVITY_LIMITS.get(activity, 24.0)
+            if quantity > max_allowed:
+                msg = bot.send_message(
+                    message.chat.id, 
+                    f"سقف مجاز ثبت برای «{act_name}» در یک روز {max_allowed} {act_unit} است. لطفاً عدد واقعی‌تری بفرست:"
+                )
+                bot.register_next_step_handler(msg, process_activity_metric)
+                return
             
             database.log_activity(user_id, activity, quantity)
             del user_session_state[user_id]
@@ -306,6 +325,8 @@ def process_daily_score(call):
     for activity, qty in logs:
         weight = config.SCORE_WEIGHTS.get(activity, 0)
         total_score += qty * weight
+    
+    total_score = min(total_score, 100.0)
         
     if total_score <= config.SCORE_THRESHOLDS["LOW_MAX"]:
         tier = "LOW"
@@ -317,19 +338,17 @@ def process_daily_score(call):
     roast_template = random.choice(config.ROASTS[tier])
     final_roast = roast_template.replace("{name}", user_name)
     
-    # 🌟 اصلاح ایراد ۳: ساخت دکمه شیشه‌ای خروج برای زیر کارنامه نهایی
     exit_markup = types.InlineKeyboardMarkup()
     exit_markup.add(types.InlineKeyboardButton("❌ خروج و بازگشت به منو", callback_data="act_Exit"))
     
-    # نمایش کارنامه به همراه دکمه خروج
+    # 🌟 تغییر جدید: اضافه شدن "از 100" (یا همان هدف روزانه) در نمایش امتیاز
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
-        text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f}\n\n_{final_roast}_",
+        text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f} از 100\n\n_{final_roast}_",
         parse_mode="Markdown",
         reply_markup=exit_markup
     )
-
 # ==========================================
 # اجرای سرور ربات
 # ==========================================
