@@ -34,10 +34,15 @@ def get_main_menu():
     markup.row(btn_log, btn_stats)
     return markup
 
+def get_cancel_menu():
+    """ساخت دکمه بزرگ پایین صفحه برای انصراف وسط وارد کردن عدد"""
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
+    markup.add(types.KeyboardButton("❌ لغو فرآیند"))
+    return markup
+
 def get_activity_inline_menu():
-    """ساخت دکمه‌های شیشه‌ای (زیر پیام) برای انتخاب نوع فعالیت"""
+    """ساخت دکمه‌های شیشه‌ای همراه با دکمه پایان و انصراف"""
     markup = types.InlineKeyboardMarkup(row_width=2)
-    # callback_data همان پیام مخفی است که وقتی کاربر روی دکمه کلیک می‌کند، به سرور ما ارسال می‌شود
     buttons = [
         types.InlineKeyboardButton("📚 مطالعه (ساعت)", callback_data="act_Study"),
         types.InlineKeyboardButton("💼 کار (ساعت)", callback_data="act_Work"),
@@ -48,9 +53,9 @@ def get_activity_inline_menu():
     ]
     markup.add(*buttons)
     
-    # دکمه پایان را در یک ردیف جداگانه و بزرگتر پایین بقیه قرار می‌دهیم
-    btn_done = types.InlineKeyboardButton("🛑 پایان و محاسبه امتیاز", callback_data="act_Done")
-    markup.add(btn_done)
+    # دکمه‌های ناوبری اصلی را در ردیف‌های جداگانه می‌گذاریم
+    markup.row(types.InlineKeyboardButton("🛑 پایان و محاسبه امتیاز", callback_data="act_Done"))
+    markup.row(types.InlineKeyboardButton("❌ انصراف و بازگشت به منو", callback_data="act_Cancel"))
     
     return markup
 
@@ -131,19 +136,28 @@ def process_age_step(message):
 
 @bot.message_handler(func=lambda msg: msg.text == "📝 ثبت فعالیت امروز")
 def show_logging_interface(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
     bot.send_message(
         message.chat.id, 
         "کدوم یکی از این کارها رو امروز انجام دادی؟ (اگه اصلاً کاری کردی البته):", 
         reply_markup=get_activity_inline_menu()
     )
-
+    
 @bot.message_handler(func=lambda msg: msg.text == "📊 کارنامه من")
 def show_statistics(message):
+    # خروج از هرگونه وضعیت گیرکرده در حافظه ربات
+    bot.clear_step_handler_by_chat_id(message.chat.id)
+    
     user_id = message.from_user.id
     logs = database.get_daily_logs(user_id)
     
     if not logs:
-        bot.send_message(message.chat.id, "کارنامه‌ت امروز کاملاً خالیه. واقعاً شوکه‌کننده است.")
+        # آپدیت متن برای کاربری که هنوز چیزی ثبت نکرده
+        bot.send_message(
+            message.chat.id, 
+            "کارنامه‌ت برای امروز کاملاً خالیه! 🕸\n\nهنوز هیچی ثبت نکردی. اول از منوی پایین دکمه «📝 ثبت فعالیت امروز» رو بزن تا ببینم اصلاً کاری کردی یا نه.",
+            reply_markup=get_main_menu()
+        )
         return
         
     report = "📆 **خلاصه فعالیت‌های امروز تو:**\n\n"
@@ -158,9 +172,7 @@ def show_statistics(message):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith('act_'))
 def handle_activity_selection(call):
-    # 🌟 تغییر جدید ۱: ارسال تاییدیه به تلگرام برای حذف آیکون لودینگ از روی دکمه
     bot.answer_callback_query(call.id)
-    
     user_id = call.from_user.id
     action = call.data.split('_')[1] 
     
@@ -168,42 +180,77 @@ def handle_activity_selection(call):
         process_daily_score(call)
         return
 
+    # 🌟 تغییر جدید: اگر کاربر مستقیماً از منوی شیشه‌ای دکمه انصراف را زد
+    if action == "Cancel":
+        bot.edit_message_text(
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            text="❌ فرآیند ثبت فعالیت‌ها لغو شد. چیزی ثبت نشد.",
+            reply_markup=None
+        )
+        bot.send_message(call.message.chat.id, "منوی اصلی فعال شد:", reply_markup=get_main_menu())
+        return
+
     user_session_state[user_id] = {"current_activity": action}
     
+    # پیام شیشه‌ای را محو می‌کنیم تا کاربر نتواند دوباره رویش کلیک کند
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
-        text=f"چقدر برای **{action}** زمان گذاشتی یا انجامش دادی؟ (فقط عدد بفرست):",
-        parse_mode="Markdown"
+        text=f"🔄 در حال وارد کردن مقدار برای: {action}",
+        reply_markup=None
     )
-    bot.register_next_step_handler(call.message, process_activity_metric)
+    
+    # فرستادن پیام جدید همراه با دکمه بزرگ "لغو فرآیند" پایین صفحه
+    msg = bot.send_message(
+        call.message.chat.id,
+        f"چقدر برای **{action}** زمان گذاشتی یا انجامش دادی؟\n(عدد انگلیسی بفرست یا دکمه لغو رو بزن):",
+        parse_mode="Markdown",
+        reply_markup=get_cancel_menu()
+    )
+    bot.register_next_step_handler(msg, process_activity_metric)
 
 def process_activity_metric(message):
-    # خروج اضطراری (مثل مرحله قبل)
+    user_id = message.from_user.id
+
+    # خروج اضطراری برای دستور استارت
     if message.text == '/start':
         bot.clear_step_handler_by_chat_id(message.chat.id)
         start_command(message)
         return
 
-    user_id = message.from_user.id
+    # 🌟 تغییر جدید: اگر کاربر دکمه لغو یا کلمه لغو را فرستاد
+    if message.text in ["❌ لغو فرآیند", "لغو", "انصراف"]:
+        bot.clear_step_handler_by_chat_id(message.chat.id)
+        if user_id in user_session_state:
+            del user_session_state[user_id]
+        bot.send_message(message.chat.id, "❌ ورود عدد لغو شد. به منوی اصلی برگشتیم.", reply_markup=get_main_menu())
+        return
+
+    # اگر دکمه‌های اصلی منو را زد
+    if message.text in ["📝 ثبت فعالیت امروز", "📊 کارنامه من"]:
+        bot.clear_step_handler_by_chat_id(message.chat.id)
+        if message.text == "📝 ثبت فعالیت امروز":
+            show_logging_interface(message)
+        else:
+            show_statistics(message)
+        return
+
     try:
-        # تبدیل متن به عدد اعشاری (float) تا کاربر بتواند مثلاً 1.5 ساعت هم وارد کند
         quantity = float(message.text.strip())
         state = user_session_state.get(user_id)
         
         if state and "current_activity" in state:
             activity = state["current_activity"]
             
-            # ثبت در دیتابیس
             database.log_activity(user_id, activity, quantity)
             del user_session_state[user_id]
             
             bot.send_message(
                 message.chat.id, 
                 f"✅ مقدار {quantity} برای {activity} ثبت شد.", 
-                reply_markup=get_main_menu()
+                reply_markup=get_main_menu() # منوی اصلی را برمی‌گردانیم
             )
-            # منوی شیشه‌ای را دوباره می‌فرستیم تا اگر خواست کار دیگری را هم ثبت کند
             bot.send_message(
                 message.chat.id, 
                 "چیز دیگه‌ای هم هست که بخوای اضافه کنی؟", 
@@ -223,7 +270,6 @@ def process_daily_score(call):
     user_name = user_info[0] if user_info else "دوست عزیز"
     
     total_score = 0
-    
     for activity, qty in logs:
         weight = config.SCORE_WEIGHTS.get(activity, 0)
         total_score += qty * weight
@@ -238,13 +284,20 @@ def process_daily_score(call):
     roast_template = random.choice(config.ROASTS[tier])
     final_roast = roast_template.replace("{name}", user_name)
     
-    # 🌟 تغییر جدید ۲: اضافه کردن reply_markup=None برای حذف دکمه‌های شیشه‌ای پس از اتمام
+    # نمایش کارنامه نهایی و حذف دکمه‌های شیشه‌ای قدیمی
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
         text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f}\n\n_{final_roast}_",
         parse_mode="Markdown",
         reply_markup=None 
+    )
+    
+    # 🌟 تغییر جدید: ارسال پیام تکمیلی برای بازگرداندن فوکوس و کیبورد به پایین صفحه کاربر
+    bot.send_message(
+        call.message.chat.id,
+        "جلسه سرکوفت امروز تموم شد! 🛋\nمنوی اصلی دوباره برات فعال شده. فردا بیا ببینم بالاخره می‌خوای آدم بشی یا نه.",
+        reply_markup=get_main_menu()
     )
 
 # ==========================================
