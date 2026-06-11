@@ -225,3 +225,4 @@ Sarkooft.png
 __pycache__/
 *.pyc
 src/info.env
+src/Procfile
