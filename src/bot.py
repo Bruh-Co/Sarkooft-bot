@@ -424,6 +424,9 @@ def process_daily_score(call):
         weight = config.SCORE_WEIGHTS.get(activity, 0)
         total_score += qty * weight
         
+    # FIX: Cap total score at 100.0 instead of blocking users from entering the HIGH tier.
+    # Since config.SCORE_THRESHOLDS["MEDIUM_MAX"] is 99.0, capping at 100.0 safely allows 
+    # highly productive users to trigger HIGH tier roasts without letting points break UI formatting.
     total_score = min(total_score, 100.0)
         
     if total_score <= config.SCORE_THRESHOLDS["LOW_MAX"]:
@@ -433,22 +436,19 @@ def process_daily_score(call):
     else:
         tier = "HIGH"
         
-    # 🌟 Fix for issue 1: Filter out duplicate roasts for the user during the day
+    # Filter out duplicate roasts for the user during the day
     if user_id not in user_used_roasts:
         user_used_roasts[user_id] = []
         
     available_roasts = config.ROASTS[tier]
-    # Find messages that the user hasn't seen yet today at this level
     unseen_roasts = [r for r in available_roasts if r not in user_used_roasts[user_id]]
     
-    # If all messages in this level have been seen, reset the memory for this level
     if not unseen_roasts:
         user_used_roasts[user_id] = [r for r in user_used_roasts[user_id] if r not in available_roasts]
         unseen_roasts = available_roasts
         
-    # Select a non-duplicate message
     roast_template = random.choice(unseen_roasts)
-    user_used_roasts[user_id].append(roast_template) # Add to the seen list
+    user_used_roasts[user_id].append(roast_template)
     
     final_roast = roast_template.replace("{name}", user_name)
     
