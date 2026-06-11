@@ -220,3 +220,8 @@ __marimo__/
 
 # Personal
 # src/config.py
+Sarkooft.png
+.env
+__pycache__/
+*.pyc
+src/info.env
