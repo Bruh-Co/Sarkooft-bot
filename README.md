@@ -55,12 +55,12 @@ cd sarkooft-bot
 
 Create a `.env` file in the root directory:
 ```env
+
 BOT_TOKEN=your_telegram_bot_token
 DATABASE_URL=your_postgres_connection_string
 ADMIN_IDS=your_telegram_id
 
 ```
-
 
 3. **Install Dependencies:**
 
