@@ -20,6 +20,38 @@ bot = telebot.TeleBot(TOKEN)
 # دیکشنری موقت برای مدیریت وضعیت کاربر در حافظه رم
 user_session_state = {}
 
+# دیکشنری برای ذخیره سرکوفت‌های استفاده شده هر کاربر در طول روز (جلوگیری از تکرار)
+user_used_roasts = {}
+
+# ==========================================
+
+# دیکشنری برای ترجمه نام فعالیت‌ها و مشخص کردن واحد آن‌ها در پیام‌ها
+ACTIVITY_TRANSLATIONS = {
+    "Study": {"fa": "مطالعه", "unit": "ساعت"},
+    "Work": {"fa": "کار", "unit": "ساعت"},
+    "Exercise": {"fa": "ورزش", "unit": "دقیقه"},
+    "Reading": {"fa": "کتاب", "unit": "صفحه"},
+    "Learning": {"fa": "یادگیری", "unit": "ساعت"},
+    "Project": {"fa": "پروژه شخصی", "unit": "ساعت"}
+}
+
+def normalize_persian_numbers(text):
+    """تبدیل اعداد فارسی و عربی به انگلیسی و اصلاح ممیزها"""
+    persian_digits = '۰۱۲۳۴۵۶۷۸۹'
+    arabic_digits = '٠١٢٣٤٥٦٧٨٩'
+    english_digits = '0123456789'
+    
+    # ساخت جدول ترجمه برای تبدیل کاراکترها
+    translation_table = str.maketrans(persian_digits + arabic_digits, english_digits + english_digits)
+    
+    # تبدیل اعداد
+    english_text = text.translate(translation_table)
+    
+    # تبدیل انواع ممیزها و اسلش‌ها به نقطه استاندارد اعشاری
+    english_text = english_text.replace('٫', '.').replace('/', '.')
+    
+    return english_text
+
 # ==========================================
 # بخش منوها و دکمه‌ها
 # ==========================================
@@ -61,6 +93,24 @@ def get_cancel_menu():
 # بخش ثبت‌نام و دستور /start
 # ==========================================
 
+# @bot.message_handler(commands=['start'])
+# def start_command(message):
+#     user_id = message.from_user.id
+#     user = database.get_user(user_id)
+    
+#     if user:
+#         bot.send_message(
+#             message.chat.id, 
+#             f"خوش برگشتی {user[0]}. آماده‌ای تا شکست‌های باشکوهت رو ثبت کنی یا واقعاً امروز کار مفیدی کردی؟",
+#             reply_markup=get_main_menu()
+#         )
+#     else:
+#         msg = bot.send_message(
+#             message.chat.id, 
+#             "به ربات «سرکوفت» خوش اومدی. تنها رباتی که اونقدر دوستت داره که حاضر بهت بگه داری زندگیت رو هدر میدی!\n\nاسمت چیه؟"
+#         )
+#         bot.register_next_step_handler(msg, process_name_step)
+
 @bot.message_handler(commands=['start'])
 def start_command(message):
     user_id = message.from_user.id
@@ -73,11 +123,44 @@ def start_command(message):
             reply_markup=get_main_menu()
         )
     else:
+        # 🌟 متن پیام خوش‌آمدگویی جدید و کامل
+        welcome_text = (
+            "🎯 **به ربات «سرکوفت» خوش اومدی!**\n\n"
+            "در ظاهر، من یک Habit Tracker (ردیاب عادت) هستم که فعالیت‌های روزانه‌ت رو با دقت ثبت و تحلیل می‌کنم. "
+            "اما در باطن، من اینجام تا بر اساس عملکردت بهت **سرکوفت** بزنم!\n\n"
+            "📈 **قوانین بازی:**\n"
+            "هرچی در طول روز کارهای مفیدتری انجام بدی و امتیاز بالاتری بگیری، شدت سرکوفتی که می‌خوری کمتر می‌شه.\n\n"
+            "⚠️ **نکته طلایی:**\n"
+            "فکر نکن اگه عالی باشی تشویقت می‌کنم! اینجا حتی با بهترین عملکرد هم باز یه سرکوفتِ ریز و مجلسی نوش جان می‌کنی. 😏\n\n"
+            "خب، برای شروع این رابطه سمی، اول تعارف رو بذار کنار و **اسمت** رو بگو:"
+        )
         msg = bot.send_message(
             message.chat.id, 
-            "به ربات «سرکوفت» خوش اومدی. تنها رباتی که اونقدر دوستت داره که حاضر بهت بگه داری زندگیت رو هدر میدی!\n\nاسمت چیه؟"
+            welcome_text,
+            parse_mode="Markdown"
         )
         bot.register_next_step_handler(msg, process_name_step)
+        
+        
+@bot.message_handler(commands=['reset'])
+def reset_developer_account(message):
+    """دستور مخفی برای پاک کردن اکانت تستی برنامه‌نویس"""
+    user_id = message.from_user.id
+    
+    conn = database.get_conn()
+    cur = conn.cursor()
+    # پاک کردن تاریخچه کاربر از هر دو جدول
+    cur.execute("DELETE FROM daily_logs WHERE user_id = %s", (user_id,))
+    cur.execute("DELETE FROM users WHERE telegram_id = %s", (user_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+    
+    bot.send_message(
+        message.chat.id, 
+        "💥 بوم! تمام اطلاعاتت از دیتابیس پودر شد. حالا دوباره /start رو بفرست تا مثل یک غریبه باهات برخورد کنم.",
+        reply_markup=types.ReplyKeyboardRemove() # کیبورد قبلی رو هم پاک میکنه
+    )
 
 def process_name_step(message):
     if message.text == '/start':
@@ -92,7 +175,7 @@ def process_name_step(message):
         return
     
     user_session_state[message.from_user.id] = {"name": name}
-    msg = bot.send_message(message.chat.id, f"از آشناییت خوشوقتم {name}. چند سالته؟ (فقط عدد بفرست)")
+    msg = bot.send_message(message.chat.id, f"از آشناییت خوشحالم {name}. چند سالته؟ (فقط عدد بفرست)")
     bot.register_next_step_handler(msg, process_age_step)
 
 def process_age_step(message):
@@ -103,7 +186,8 @@ def process_age_step(message):
 
     user_id = message.from_user.id
     try:
-        age = int(message.text.strip())
+        normalized_text = normalize_persian_numbers(message.text.strip())
+        age = int(normalized_text)
         name = user_session_state[user_id]["name"]
         
         database.register_user(user_id, name, age)
@@ -111,7 +195,7 @@ def process_age_step(message):
         
         bot.send_message(
             message.chat.id, 
-            f"پروفایلت کامل شد! {age} سالته و هنوز برای انجام کارهات به سرکوفت‌های یه ربات تلگرامی نیاز داری. بیا شروع کنیم.",
+            f"پروفایلت کامل شد!\n {age} سالته و هنوز برای انجام کارهات به سرکوفت‌های یه ربات تلگرامی نیاز داری. بیا شروع کنیم.",
             reply_markup=get_main_menu()
         )
     except (ValueError, KeyError):
@@ -147,7 +231,12 @@ def show_statistics(message):
         
     report = "📆 **خلاصه فعالیت‌های امروز تو:**\n\n"
     for activity, qty in logs:
-        report += f"🔹 {activity}: {qty}\n"
+        # ترجمه نام فعالیت برای نمایش در کارنامه
+        act_info = ACTIVITY_TRANSLATIONS.get(activity, {"fa": activity, "unit": ""})
+        act_name = act_info["fa"]
+        act_unit = act_info["unit"]
+        
+        report += f"🔹 {act_name}: {qty} {act_unit}\n"
         
     bot.send_message(message.chat.id, report, parse_mode="Markdown")
 
@@ -168,8 +257,9 @@ def handle_activity_selection(call):
 
     # اجرای منطق خروج اختصاصی (درخواست کاربر)
     if action == "Exit":
+        # 🌟 تغییر جدید: پاک کردن منو هنگام خروج برای تمیزی چت
         try:
-            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=None)
+            bot.delete_message(chat_id=call.message.chat.id, message_id=call.message.message_id)
         except Exception:
             pass
             
@@ -183,20 +273,20 @@ def handle_activity_selection(call):
     # ذخیره فعالیت جاری در حافظه موقت
     user_session_state[user_id] = {"current_activity": action}
     
-    # 🌟 اصلاح ایراد ۲: به جای نوشتن متن اضافی، فقط دکمه‌های شیشه‌ای پیام قبلی را حذف می‌کنیم
+    # 🌟 اصلاح ایراد ۲: به جای محو کردن دکمه‌ها، کل پیام منوی قبلی را پاک می‌کنیم تا چت خلوت شود
     try:
-        bot.edit_message_reply_markup(
-            chat_id=call.message.chat.id,
-            message_id=call.message.message_id,
-            reply_markup=None
-        )
+        bot.delete_message(chat_id=call.message.chat.id, message_id=call.message.message_id)
     except Exception:
         pass
     
-    # فرستادن درخواست عدد همراه با دکمه لغو پایین صفحه
+    # استخراج نام فارسی و واحد از دیکشنری
+    act_info = ACTIVITY_TRANSLATIONS.get(action, {"fa": action, "unit": "واحد"})
+    act_name = act_info["fa"]
+    act_unit = act_info["unit"]
+    
     msg = bot.send_message(
         call.message.chat.id,
-        f"چقدر برای **{action}** زمان گذاشتی یا انجامش دادی؟\n(عدد انگلیسی بفرست یا دکمه لغو رو بزن):",
+        f"چقدر برای **«{act_name}»** زمان گذاشتی یا انجامش دادی؟\n(بر اساس **{act_unit}** عدد بفرست یا برای خروج دکمه لغو رو بزن):",
         parse_mode="Markdown",
         reply_markup=get_cancel_menu()
     )
@@ -210,7 +300,6 @@ def process_activity_metric(message):
 
     user_id = message.from_user.id
 
-    # 🌟 اصلاح ایراد ۱: اگر کاربر پشیمان شد و لغو را زد، او را مستقیم به منوی فعالیت‌ها برمی‌گردانیم
     if message.text in ["❌ لغو فرآیند", "لغو", "انصراف"]:
         bot.clear_step_handler_by_chat_id(message.chat.id)
         if user_id in user_session_state:
@@ -229,18 +318,43 @@ def process_activity_metric(message):
         return
 
     try:
-        quantity = float(message.text.strip())
+        normalized_text = normalize_persian_numbers(message.text.strip())
+        quantity = float(normalized_text)
         state = user_session_state.get(user_id)
         
         if state and "current_activity" in state:
             activity = state["current_activity"]
+            
+            # استخراج نام و واحد برای پیام‌ها
+            act_info = ACTIVITY_TRANSLATIONS.get(activity, {"fa": activity, "unit": ""})
+            act_name = act_info["fa"]
+            act_unit = act_info["unit"]
+            
+            # 🌟 اعتبارسنجی ۱: جلوگیری از اعداد صفر یا منفی
+            if quantity <= 0:
+                msg = bot.send_message(
+                    message.chat.id, 
+                    "مقدار وارد شده باید بیشتر از صفر باشد. لطفاً یک عدد معتبر بفرست:"
+                )
+                bot.register_next_step_handler(msg, process_activity_metric)
+                return
+            
+            # 🌟 اعتبارسنجی ۲: جلوگیری از اعداد فضایی (چک کردن سقف مجاز از فایل config)
+            max_allowed = config.ACTIVITY_LIMITS.get(activity, 24.0)
+            if quantity > max_allowed:
+                msg = bot.send_message(
+                    message.chat.id, 
+                    f"سقف مجاز ثبت برای «{act_name}» در یک روز {max_allowed} {act_unit} است. لطفاً عدد واقعی‌تری بفرست:"
+                )
+                bot.register_next_step_handler(msg, process_activity_metric)
+                return
             
             database.log_activity(user_id, activity, quantity)
             del user_session_state[user_id]
             
             bot.send_message(
                 message.chat.id, 
-                f"✅ مقدار {quantity} برای {activity} ثبت شد."
+                f"✅ مقدار {quantity} {act_unit} برای «{act_name}» ثبت شد."
             )
             
             # نمایش مجدد منوی فعالیت‌ها برای انتخاب کار بعدی
@@ -249,7 +363,7 @@ def process_activity_metric(message):
             bot.send_message(message.chat.id, "خطا در حافظه موقت. لطفاً دوباره تلاش کن.", reply_markup=get_main_menu())
             
     except ValueError:
-        msg = bot.send_message(message.chat.id, "لطفاً فقط یک عدد انگلیسی بفرست (مثلاً 2 یا 1.5):")
+        msg = bot.send_message(message.chat.id, "لطفاً فقط یک عدد بفرست (مثلاً 2 یا 1.5):")
         bot.register_next_step_handler(msg, process_activity_metric)
 
 def process_daily_score(call):
@@ -263,6 +377,8 @@ def process_daily_score(call):
         weight = config.SCORE_WEIGHTS.get(activity, 0)
         total_score += qty * weight
         
+    total_score = min(total_score, 100.0)
+        
     if total_score <= config.SCORE_THRESHOLDS["LOW_MAX"]:
         tier = "LOW"
     elif total_score <= config.SCORE_THRESHOLDS["MEDIUM_MAX"]:
@@ -270,22 +386,35 @@ def process_daily_score(call):
     else:
         tier = "HIGH"
         
-    roast_template = random.choice(config.ROASTS[tier])
+    # 🌟 اصلاح ایراد ۱: فیلتر کردن سرکوفت‌های تکراری کاربر در طول روز
+    if user_id not in user_used_roasts:
+        user_used_roasts[user_id] = []
+        
+    available_roasts = config.ROASTS[tier]
+    # پیدا کردن پیام‌هایی که کاربر امروز در این سطح هنوز ندیده است
+    unseen_roasts = [r for r in available_roasts if r not in user_used_roasts[user_id]]
+    
+    # اگر همه پیام‌های این سطح دیده شده بودند، حافظه این سطح را ریست کن
+    if not unseen_roasts:
+        user_used_roasts[user_id] = [r for r in user_used_roasts[user_id] if r not in available_roasts]
+        unseen_roasts = available_roasts
+        
+    # انتخاب یک پیام غیرتکراری
+    roast_template = random.choice(unseen_roasts)
+    user_used_roasts[user_id].append(roast_template) # اضافه کردن به لیست دیده‌شده‌ها
+    
     final_roast = roast_template.replace("{name}", user_name)
     
-    # 🌟 اصلاح ایراد ۳: ساخت دکمه شیشه‌ای خروج برای زیر کارنامه نهایی
     exit_markup = types.InlineKeyboardMarkup()
     exit_markup.add(types.InlineKeyboardButton("❌ خروج و بازگشت به منو", callback_data="act_Exit"))
     
-    # نمایش کارنامه به همراه دکمه خروج
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
-        text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f}\n\n_{final_roast}_",
+        text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f} از 100\n\n_{final_roast}_",
         parse_mode="Markdown",
         reply_markup=exit_markup
     )
-
 # ==========================================
 # اجرای سرور ربات
 # ==========================================

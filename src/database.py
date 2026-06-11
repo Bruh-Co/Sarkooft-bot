@@ -21,81 +21,85 @@ def get_today_str():
     return datetime.now(tehran_tz).date().isoformat()
 
 def init_db():
+    """ساخت جداول دیتابیس با پشتیبانی از تاریخ روزانه"""
     conn = get_conn()
-    cursor = conn.cursor()
+    cur = conn.cursor()
     
-    cursor.execute('''
+    # جدول کاربران (استفاده از telegram_id که از قبل در دیتابیس شما وجود دارد)
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             telegram_id BIGINT PRIMARY KEY,
-            name VARCHAR(255) NOT NULL,
-            age INTEGER NOT NULL
-        )
-    ''')
+            name VARCHAR(100),
+            age INT
+        );
+    """)
     
-    cursor.execute('''
+    # جدول ثبت فعالیت‌ها
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS daily_logs (
-            id SERIAL PRIMARY KEY,
-            telegram_id BIGINT,
+            user_id BIGINT,
+            activity VARCHAR(50),
+            quantity FLOAT,
             log_date DATE,
-            activity_type VARCHAR(255),
-            quantity REAL,
-            UNIQUE(telegram_id, log_date, activity_type)
-        )
-    ''')
+            PRIMARY KEY (user_id, activity, log_date)
+        );
+    """)
     
     conn.commit()
-    cursor.close()
+    cur.close()
     conn.close()
 
-def register_user(telegram_id, name, age):
+def register_user(user_id, name, age):
     conn = get_conn()
     cursor = conn.cursor()
+    # در دستورات SQL از telegram_id استفاده می‌کنیم تا با دیتابیس همخوانی داشته باشد
     cursor.execute('''
         INSERT INTO users (telegram_id, name, age) 
         VALUES (%s, %s, %s)
         ON CONFLICT (telegram_id) 
         DO UPDATE SET name = EXCLUDED.name, age = EXCLUDED.age
-    ''', (telegram_id, name, age))
+    ''', (user_id, name, age))
     conn.commit()
     cursor.close()
     conn.close()
 
-def get_user(telegram_id):
+def get_user(user_id):
     conn = get_conn()
     cursor = conn.cursor()
-    cursor.execute("SELECT name, age FROM users WHERE telegram_id = %s", (telegram_id,))
+    # جستجو بر اساس telegram_id
+    cursor.execute("SELECT name, age FROM users WHERE telegram_id = %s", (user_id,))
     user = cursor.fetchone()
     cursor.close()
     conn.close()
     return user
 
-def log_activity(telegram_id, activity_type, quantity):
+def log_activity(user_id, activity, quantity):
+    """ثبت یا به‌روزرسانی فعالیت فقط برای تاریخ امروز ایران"""
+    today = get_today_str() # گرفتن تاریخ دقیق امروز تهران
+    
     conn = get_conn()
-    cursor = conn.cursor()
-    # استفاده از تابع جدید به جای تاریخ سرور
-    today_str = get_today_str() 
-    
-    cursor.execute('''
-        INSERT INTO daily_logs (telegram_id, log_date, activity_type, quantity)
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO daily_logs (user_id, activity, quantity, log_date)
         VALUES (%s, %s, %s, %s)
-        ON CONFLICT (telegram_id, log_date, activity_type) 
-        DO UPDATE SET quantity = daily_logs.quantity + EXCLUDED.quantity
-    ''', (telegram_id, today_str, activity_type, quantity))
-    
+        ON CONFLICT (user_id, activity, log_date) 
+        DO UPDATE SET quantity = daily_logs.quantity + EXCLUDED.quantity;
+    """, (user_id, activity, quantity, today))
     conn.commit()
-    cursor.close()
+    cur.close()
     conn.close()
 
-def get_daily_logs(telegram_id):
-    conn = get_conn()
-    cursor = conn.cursor()
-    today_str = get_today_str()
+def get_daily_logs(user_id):
+    """گرفتن فعالیت‌های ثبت شده فقط و فقط برای امروز به وقت ایران"""
+    today = get_today_str() # گرفتن تاریخ دقیق امروز تهران
     
-    cursor.execute(
-        "SELECT activity_type, quantity FROM daily_logs WHERE telegram_id = %s AND log_date = %s",
-        (telegram_id, today_str)
-    )
-    logs = cursor.fetchall()
-    cursor.close()
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT activity, quantity FROM daily_logs 
+        WHERE user_id = %s AND log_date = %s;
+    """, (user_id, today))
+    logs = cur.fetchall()
+    cur.close()
     conn.close()
     return logs
