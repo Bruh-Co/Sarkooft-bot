@@ -1,8 +1,8 @@
 # bot.py
 import os
 import sys
-import telebot
 import random
+import telebot
 from telebot import types
 
 import config
@@ -17,8 +17,7 @@ if not TOKEN:
 # روشن کردن ربات
 bot = telebot.TeleBot(TOKEN)
 
-# یک دیکشنری موقت در حافظه رم برای نگهداری وضعیت کاربر 
-# (مثلاً وقتی اسمش را می‌پرسیم، باید یادمان بماند که در مرحله بعدی سن او را بپرسیم)
+# دیکشنری موقت برای مدیریت وضعیت کاربر در حافظه رم
 user_session_state = {}
 
 # ==========================================
@@ -27,7 +26,6 @@ user_session_state = {}
 
 def get_main_menu():
     """ساخت دکمه‌های اصلی پایین صفحه (کیبورد معمولی)"""
-    # resize_keyboard=True باعث می‌شود دکمه‌ها نصف صفحه را اشغال نکنند و جمع‌وجور شوند
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
     btn_log = types.KeyboardButton("📝 ثبت فعالیت امروز")
     btn_stats = types.KeyboardButton("📊 کارنامه من")
@@ -35,9 +33,8 @@ def get_main_menu():
     return markup
 
 def get_activity_inline_menu():
-    """ساخت دکمه‌های شیشه‌ای (زیر پیام) برای انتخاب نوع فعالیت"""
+    """ساخت دکمه‌های شیشه‌ای همراه با دکمه پایان و خروج اختصاصی"""
     markup = types.InlineKeyboardMarkup(row_width=2)
-    # callback_data همان پیام مخفی است که وقتی کاربر روی دکمه کلیک می‌کند، به سرور ما ارسال می‌شود
     buttons = [
         types.InlineKeyboardButton("📚 مطالعه (ساعت)", callback_data="act_Study"),
         types.InlineKeyboardButton("💼 کار (ساعت)", callback_data="act_Work"),
@@ -48,59 +45,57 @@ def get_activity_inline_menu():
     ]
     markup.add(*buttons)
     
-    # دکمه پایان را در یک ردیف جداگانه و بزرگتر پایین بقیه قرار می‌دهیم
-    btn_done = types.InlineKeyboardButton("🛑 پایان و محاسبه امتیاز", callback_data="act_Done")
-    markup.add(btn_done)
+    # دکمه‌های ناوبری اصلی
+    markup.row(types.InlineKeyboardButton("🛑 پایان و محاسبه امتیاز", callback_data="act_Done"))
+    markup.row(types.InlineKeyboardButton("❌ خروج", callback_data="act_Exit"))
     
     return markup
 
+def get_cancel_menu():
+    """ساخت دکمه بزرگ پایین صفحه برای انصراف و بازگشت به منوی فعالیت‌ها"""
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
+    markup.add(types.KeyboardButton("❌ لغو فرآیند"))
+    return markup
+
 # ==========================================
-# بخش ثبت‌نام و نقطه شروع (دستور /start)
+# بخش ثبت‌نام و دستور /start
 # ==========================================
 
 @bot.message_handler(commands=['start'])
 def start_command(message):
     user_id = message.from_user.id
-    # چک می‌کنیم آیا این کاربر قبلاً در دیتابیس ما ثبت شده یا نه
     user = database.get_user(user_id)
     
     if user:
-        # اگر کاربر وجود داشت، نام او (user[0]) را از دیتابیس می‌گیریم
         bot.send_message(
             message.chat.id, 
             f"خوش برگشتی {user[0]}. آماده‌ای تا شکست‌های باشکوهت رو ثبت کنی یا واقعاً امروز کار مفیدی کردی؟",
             reply_markup=get_main_menu()
         )
     else:
-        # اگر کاربر جدید بود، فرآیند ثبت‌نام را شروع می‌کنیم
         msg = bot.send_message(
             message.chat.id, 
             "به ربات «سرکوفت» خوش اومدی. تنها رباتی که اونقدر دوستت داره که حاضر بهت بگه داری زندگیت رو هدر میدی!\n\nاسمت چیه؟"
         )
-        # این دستور جادویی به تلگرام می‌گوید: "پیام بعدی این کاربر را بفرست به تابع process_name_step"
         bot.register_next_step_handler(msg, process_name_step)
 
 def process_name_step(message):
-    # اگر کاربر دستور /start را فرستاد، چرخه را می‌شکنیم و او را به تابع استارت می‌فرستیم
     if message.text == '/start':
-        bot.clear_step_handler_by_chat_id(message.chat.id) # پاک کردن حافظه مسیر
+        bot.clear_step_handler_by_chat_id(message.chat.id)
         start_command(message)
         return
 
     name = message.text.strip()
-    
     if not name:
         msg = bot.send_message(message.chat.id, "خجالت نکش. اسمت رو به من بگو.")
         bot.register_next_step_handler(msg, process_name_step)
         return
     
     user_session_state[message.from_user.id] = {"name": name}
-    
     msg = bot.send_message(message.chat.id, f"از آشناییت خوشوقتم {name}. چند سالته؟ (فقط عدد بفرست)")
     bot.register_next_step_handler(msg, process_age_step)
 
 def process_age_step(message):
-    # خروج اضطراری برای مرحله سن
     if message.text == '/start':
         bot.clear_step_handler_by_chat_id(message.chat.id)
         start_command(message)
@@ -122,15 +117,14 @@ def process_age_step(message):
     except (ValueError, KeyError):
         msg = bot.send_message(message.chat.id, "لطفاً برای سنِت فقط یک عدد انگلیسی بفرست (مثلاً 24):")
         bot.register_next_step_handler(msg, process_age_step)
-        
-
 
 # ==========================================
-# بخش ثبت فعالیت‌ها (دکمه‌های منوی اصلی)
+# بخش ثبت فعالیت‌ها و دکمه‌های اصلی
 # ==========================================
 
 @bot.message_handler(func=lambda msg: msg.text == "📝 ثبت فعالیت امروز")
 def show_logging_interface(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
     bot.send_message(
         message.chat.id, 
         "کدوم یکی از این کارها رو امروز انجام دادی؟ (اگه اصلاً کاری کردی البته):", 
@@ -139,11 +133,16 @@ def show_logging_interface(message):
 
 @bot.message_handler(func=lambda msg: msg.text == "📊 کارنامه من")
 def show_statistics(message):
+    bot.clear_step_handler_by_chat_id(message.chat.id)
     user_id = message.from_user.id
     logs = database.get_daily_logs(user_id)
     
     if not logs:
-        bot.send_message(message.chat.id, "کارنامه‌ت امروز کاملاً خالیه. واقعاً شوکه‌کننده است.")
+        bot.send_message(
+            message.chat.id, 
+            "کارنامه‌ت برای امروز کاملاً خالیه! 🕸\n\nهنوز هیچی ثبت نکردی. اول از منوی پایین دکمه «📝 ثبت فعالیت امروز» رو بزن تا ببینم اصلاً کاری کردی یا نه.",
+            reply_markup=get_main_menu()
+        )
         return
         
     report = "📆 **خلاصه فعالیت‌های امروز تو:**\n\n"
@@ -153,62 +152,99 @@ def show_statistics(message):
     bot.send_message(message.chat.id, report, parse_mode="Markdown")
 
 # ==========================================
-# بخش مدیریت دکمه‌های شیشه‌ای و محاسبه امتیاز
+# بخش مدیریت دکمه‌های شیشه‌ای و فرآیندها
 # ==========================================
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith('act_'))
 def handle_activity_selection(call):
-    # 🌟 تغییر جدید ۱: ارسال تاییدیه به تلگرام برای حذف آیکون لودینگ از روی دکمه
     bot.answer_callback_query(call.id)
-    
     user_id = call.from_user.id
     action = call.data.split('_')[1] 
     
+    # اجرای منطق پایان و محاسبه امتیاز
     if action == "Done":
         process_daily_score(call)
         return
 
+    # اجرای منطق خروج اختصاصی (درخواست کاربر)
+    if action == "Exit":
+        try:
+            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+            
+        bot.send_message(
+            call.message.chat.id,
+            "جلسه سرکوفت امروز تموم شد! 🛋\nمنوی اصلی دوباره برات فعال شده. فردا بیا ببینم بالاخره می‌خوای آدم بشی یا نه.",
+            reply_markup=get_main_menu()
+        )
+        return
+
+    # ذخیره فعالیت جاری در حافظه موقت
     user_session_state[user_id] = {"current_activity": action}
     
-    bot.edit_message_text(
-        chat_id=call.message.chat.id,
-        message_id=call.message.message_id,
-        text=f"چقدر برای **{action}** زمان گذاشتی یا انجامش دادی؟ (فقط عدد بفرست):",
-        parse_mode="Markdown"
+    # 🌟 اصلاح ایراد ۲: به جای نوشتن متن اضافی، فقط دکمه‌های شیشه‌ای پیام قبلی را حذف می‌کنیم
+    try:
+        bot.edit_message_reply_markup(
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            reply_markup=None
+        )
+    except Exception:
+        pass
+    
+    # فرستادن درخواست عدد همراه با دکمه لغو پایین صفحه
+    msg = bot.send_message(
+        call.message.chat.id,
+        f"چقدر برای **{action}** زمان گذاشتی یا انجامش دادی؟\n(عدد انگلیسی بفرست یا دکمه لغو رو بزن):",
+        parse_mode="Markdown",
+        reply_markup=get_cancel_menu()
     )
-    bot.register_next_step_handler(call.message, process_activity_metric)
+    bot.register_next_step_handler(msg, process_activity_metric)
 
 def process_activity_metric(message):
-    # خروج اضطراری (مثل مرحله قبل)
     if message.text == '/start':
         bot.clear_step_handler_by_chat_id(message.chat.id)
         start_command(message)
         return
 
     user_id = message.from_user.id
+
+    # 🌟 اصلاح ایراد ۱: اگر کاربر پشیمان شد و لغو را زد، او را مستقیم به منوی فعالیت‌ها برمی‌گردانیم
+    if message.text in ["❌ لغو فرآیند", "لغو", "انصراف"]:
+        bot.clear_step_handler_by_chat_id(message.chat.id)
+        if user_id in user_session_state:
+            del user_session_state[user_id]
+        
+        # برگرداندن به منوی شیشه‌ای فعالیت‌ها
+        show_logging_interface(message)
+        return
+
+    if message.text in ["📝 ثبت فعالیت امروز", "📊 کارنامه من"]:
+        bot.clear_step_handler_by_chat_id(message.chat.id)
+        if message.text == "📝 ثبت فعالیت امروز":
+            show_logging_interface(message)
+        else:
+            show_statistics(message)
+        return
+
     try:
-        # تبدیل متن به عدد اعشاری (float) تا کاربر بتواند مثلاً 1.5 ساعت هم وارد کند
         quantity = float(message.text.strip())
         state = user_session_state.get(user_id)
         
         if state and "current_activity" in state:
             activity = state["current_activity"]
             
-            # ثبت در دیتابیس
             database.log_activity(user_id, activity, quantity)
             del user_session_state[user_id]
             
             bot.send_message(
                 message.chat.id, 
-                f"✅ مقدار {quantity} برای {activity} ثبت شد.", 
-                reply_markup=get_main_menu()
+                f"✅ مقدار {quantity} برای {activity} ثبت شد."
             )
-            # منوی شیشه‌ای را دوباره می‌فرستیم تا اگر خواست کار دیگری را هم ثبت کند
-            bot.send_message(
-                message.chat.id, 
-                "چیز دیگه‌ای هم هست که بخوای اضافه کنی؟", 
-                reply_markup=get_activity_inline_menu()
-            )
+            
+            # نمایش مجدد منوی فعالیت‌ها برای انتخاب کار بعدی
+            show_logging_interface(message)
         else:
             bot.send_message(message.chat.id, "خطا در حافظه موقت. لطفاً دوباره تلاش کن.", reply_markup=get_main_menu())
             
@@ -223,7 +259,6 @@ def process_daily_score(call):
     user_name = user_info[0] if user_info else "دوست عزیز"
     
     total_score = 0
-    
     for activity, qty in logs:
         weight = config.SCORE_WEIGHTS.get(activity, 0)
         total_score += qty * weight
@@ -238,17 +273,21 @@ def process_daily_score(call):
     roast_template = random.choice(config.ROASTS[tier])
     final_roast = roast_template.replace("{name}", user_name)
     
-    # 🌟 تغییر جدید ۲: اضافه کردن reply_markup=None برای حذف دکمه‌های شیشه‌ای پس از اتمام
+    # 🌟 اصلاح ایراد ۳: ساخت دکمه شیشه‌ای خروج برای زیر کارنامه نهایی
+    exit_markup = types.InlineKeyboardMarkup()
+    exit_markup.add(types.InlineKeyboardButton("❌ خروج و بازگشت به منو", callback_data="act_Exit"))
+    
+    # نمایش کارنامه به همراه دکمه خروج
     bot.edit_message_text(
         chat_id=call.message.chat.id,
         message_id=call.message.message_id,
         text=f"📊 **محاسبه امتیاز روزانه انجام شد**\nمجموع امتیاز تو: {total_score:.1f}\n\n_{final_roast}_",
         parse_mode="Markdown",
-        reply_markup=None 
+        reply_markup=exit_markup
     )
 
 # ==========================================
-# روشن کردن و اجرای دائمی ربات
+# اجرای سرور ربات
 # ==========================================
 
 if __name__ == "__main__":
@@ -256,6 +295,4 @@ if __name__ == "__main__":
     database.init_db()
     print("Database Initialized successfully.")
     print("Bot is up and listening for inputs...")
-    
-    # این دستور باعث می‌شود ربات خاموش نشود و همیشه منتظر پیام بماند
     bot.infinity_polling()
